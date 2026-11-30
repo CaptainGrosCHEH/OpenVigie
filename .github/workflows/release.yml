@@ -28,7 +28,7 @@ jobs:
           echo "ver=$VER" >> "$GITHUB_OUTPUT"
       - name: Compilation de l'agent
         working-directory: agent
-        run: ./build.sh "${{ steps.v.outputs.ver }}"
+        run: sh ./build.sh "${{ steps.v.outputs.ver }}"
       - name: Archive
         run: |
           mkdir -p dist

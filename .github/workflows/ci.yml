@@ -50,7 +50,7 @@ jobs:
         run: go test ./...
       - name: Compilation des 6 binaires
         working-directory: agent
-        run: ./build.sh 0.0.0-ci
+        run: sh ./build.sh 0.0.0-ci
 
   scripts:
     name: Scripts shell
