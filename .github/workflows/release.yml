@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Publication : poussez une étiquette vX.Y.Z identique à APP_VERSION (server/app/bootstrap.php).
+#   git tag v0.7.0 && git push origin v0.7.0
+# L'archive publiée contient les binaires de l'agent : c'est elle qu'on installe avec deploy/install-server.sh.
+name: Publication
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+      - name: Version
+        id: v
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          APP=$(sed -n "s/^define('APP_VERSION', '\([^']*\)');/\1/p" server/app/bootstrap.php)
+          if [ "$VER" != "$APP" ]; then echo "::error::étiquette $VER différente de APP_VERSION $APP"; exit 1; fi
+          echo "ver=$VER" >> "$GITHUB_OUTPUT"
+      - name: Compilation de l'agent
+        working-directory: agent
+        run: ./build.sh "${{ steps.v.outputs.ver }}"
+      - name: Archive
+        run: |
+          mkdir -p dist
+          git archive --format=tar --prefix=openvigie/ HEAD | tar -x -C dist
+          cp server/data/agent/vigie-agent-* server/data/agent/VERSION dist/openvigie/server/data/agent/
+          (cd dist && zip -qr "openvigie-${{ steps.v.outputs.ver }}.zip" openvigie)
+          (cd server/data/agent && sha256sum vigie-agent-*) > dist/SHA256SUMS.txt
+          (cd dist && sha256sum "openvigie-${{ steps.v.outputs.ver }}.zip") >> dist/SHA256SUMS.txt
+          cp server/data/agent/vigie-agent-* dist/
+      - name: Notes de version
+        run: |
+          awk -v v="## ${{ steps.v.outputs.ver }}" 'index($0, v)==1{f=1; next} /^## /{f=0} f' CHANGELOG.md > dist/notes.md
+          [ -s dist/notes.md ] || echo "Version ${{ steps.v.outputs.ver }}" > dist/notes.md
+      - name: Publication GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --title "OpenVigie ${{ steps.v.outputs.ver }}" --notes-file dist/notes.md \
+            "dist/openvigie-${{ steps.v.outputs.ver }}.zip" dist/SHA256SUMS.txt dist/vigie-agent-*

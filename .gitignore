@@ -1,0 +1,30 @@
+# --- Données propres à chaque serveur : jamais dans le dépôt -------------------
+/server/config.php
+/server/config.php.bak*
+/server/.domain
+/server/.web
+/server/.ssl
+/server/data/*
+!/server/data/.htaccess
+!/server/data/agent/
+!/server/data/packages/
+!/server/data/tmp/
+/server/data/agent/*
+!/server/data/agent/.gitkeep
+/server/data/packages/*
+!/server/data/packages/.gitkeep
+/server/data/tmp/*
+!/server/data/tmp/.gitkeep
+
+# --- Fichiers produits ------------------------------------------------------------
+/dist/
+/agent/vigie-agent*
+*.exe
+*.log
+
+# --- Éditeurs / systèmes ---------------------------------------------------------
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp

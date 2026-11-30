@@ -1,0 +1,60 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+name: Vérifications
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  serveur:
+    name: Serveur PHP ${{ matrix.php }}
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        php: ['8.1', '8.3']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: pdo_sqlite, mbstring, openssl, zip
+          coverage: none
+      - name: Syntaxe PHP
+        run: find server -name '*.php' -not -path 'server/data/*' -print0 | xargs -0 -n1 php -l
+      - name: Création de la base (toutes les migrations)
+        run: php -r 'require "server/app/bootstrap.php"; db(); echo "schéma ", setting("schema_version"), PHP_EOL;'
+
+  agent:
+    name: Agent Go
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+      - name: Format
+        working-directory: agent
+        run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
+      - name: Vet (Linux, Windows, macOS)
+        working-directory: agent
+        run: |
+          go vet ./...
+          GOOS=windows go vet ./...
+          GOOS=darwin go vet ./...
+      - name: Tests
+        working-directory: agent
+        run: go test ./...
+      - name: Compilation des 6 binaires
+        working-directory: agent
+        run: ./build.sh 0.0.0-ci
+
+  scripts:
+    name: Scripts shell
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash -n deploy/install-server.sh && sh -n deploy/install-linux-mac.sh && sh -n agent/build.sh
