@@ -427,7 +427,7 @@ function portable_opts(array $p): array
 function portable_clean(string $name, string $version, string $exe, string $dir, bool $menu, bool $desktop): array
 {
     $exe = trim(str_replace('/', '\\', $exe), "\\ ");
-    if ($exe === '' || !preg_match('/\.exe$/i', $exe) || str_contains($exe, '..') || preg_match('/[<>:"|?*]/', $exe)) {
+    if ($exe === '' || mb_strlen($exe) > 120 || !preg_match('/\.exe$/i', $exe) || str_contains($exe, '..') || preg_match('/[<>:"|?*]/', $exe)) {
         throw new RuntimeException('Indiquez l\'exécutable à lancer, tel qu\'il est dans l\'archive (ex. MonAppli.exe ou bin\\MonAppli.exe).');
     }
     $dir = trim($dir) !== '' ? trim($dir) : $name;

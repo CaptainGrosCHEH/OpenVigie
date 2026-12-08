@@ -1,5 +1,25 @@
 # Historique des versions
 
+## 0.7.2
+- Windows : désinstallation des logiciels installés **dans le profil d'un utilisateur** (OneDrive, Teams classique,
+  Zoom, Spotify…) exécutée dans la session de cet utilisateur (tâche planifiée ponctuelle) au lieu du compte SYSTEM,
+  où elle restait bloquée. Message clair si l'utilisateur n'a pas de session ouverte.
+- OneDrive : commande `/uninstall` sans option inconnue ; Squirrel (`Update.exe --uninstall`) : option silencieuse `-s`.
+- Une désinstallation qui attend une réponse invisible est abandonnée après 15 minutes (au lieu de 45).
+
+## 0.7.1
+- Correctif MariaDB/MySQL : la mise à jour de la base vers 0.7.0 échouait (« Cannot execute queries while
+  other unbuffered queries are active », version 13, étape 3). Relancer `install-server.sh` termine la mise à jour.
+- Installation avec MariaDB revue : client `mariadb` (Debian 13 / MariaDB 11 n'ont plus toujours les commandes `mysql*`),
+  vérification de l'extension `pdo_mysql`, compte d'application valable en `localhost` et `127.0.0.1` et testé avant
+  d'écrire la configuration, réglages MariaDB adaptés (cache InnoDB selon la mémoire, UTF-8, accès local),
+  service vérifié lors des mises à jour.
+- Sauvegarde MariaDB par `mariadb-dump` (ou `mysqldump`), identifiants passés par un fichier privé.
+- Extension PHP `zip` installée (détection des .exe des applications portables).
+- Installeur : la vérification « data/ accessible depuis le web » donnait une fausse alerte avec nginx
+  (toute adresse inconnue renvoie la page de connexion) ; elle compare désormais le contenu de la clé secrète.
+- nginx : une adresse inconnue renvoie désormais « 404 » au lieu de la console (sans mise en forme).
+
 ## 0.7.0 — OpenVigie
 - **Nouveau nom : ParcAdmin devient OpenVigie.** Reprise automatique d'une installation ParcAdmin par
   `install-server.sh` ; les agents se renomment seuls, sans réenrôlement.

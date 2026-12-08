@@ -34,13 +34,19 @@ try {
         preg_match('/host=([^;]+)/', $c['dsn'], $h);
         preg_match('/port=(\d+)/', $c['dsn'], $p);
         preg_match('/dbname=([^;]+)/', $c['dsn'], $n);
-        $cmd = sprintf('mysqldump --single-transaction --quick --routines --default-character-set=utf8mb4 -h %s -P %d -u %s %s > %s',
-            escapeshellarg($h[1] ?? '127.0.0.1'), (int)($p[1] ?? 3306), escapeshellarg((string)$c['user']), escapeshellarg($n[1] ?? 'openvigie'),
-            escapeshellarg($work . '/openvigie.sql'));
-        putenv('MYSQL_PWD=' . $c['pass']);
+        // mariadb-dump (MariaDB 11+ : les anciens noms mysql* ne sont plus toujours installés), sinon mysqldump
+        $dump = trim((string)shell_exec('command -v mariadb-dump || command -v mysqldump'));
+        if ($dump === '') throw new RuntimeException('mariadb-dump introuvable : apt install mariadb-client');
+        // identifiants dans un fichier privé (dossier de travail en 0700) plutôt que sur la ligne de commande
+        $cnf = $work . '/client.cnf';
+        file_put_contents($cnf, "[client]\nuser=\"" . addcslashes((string)$c['user'], '"\\') . "\"\npassword=\"" . addcslashes((string)$c['pass'], '"\\') . "\"\n");
+        chmod($cnf, 0600);
+        $cmd = sprintf('%s --defaults-extra-file=%s --single-transaction --quick --routines --default-character-set=utf8mb4 -h %s -P %d %s > %s',
+            escapeshellarg($dump), escapeshellarg($cnf), escapeshellarg($h[1] ?? '127.0.0.1'), (int)($p[1] ?? 3306),
+            escapeshellarg($n[1] ?? 'openvigie'), escapeshellarg($work . '/openvigie.sql'));
         exec($cmd . ' 2>&1', $out, $rc);
-        putenv('MYSQL_PWD');
-        if ($rc !== 0) throw new RuntimeException('mysqldump : ' . implode(' ', $out));
+        unlink($cnf);
+        if ($rc !== 0) throw new RuntimeException(basename($dump) . ' : ' . implode(' ', $out));
     }
     // 2. configuration et clés (sans elles, les mots de passe chiffrés et la connexion à la base sont perdus)
     if (is_file(APP_ROOT . '/config.php')) copy(APP_ROOT . '/config.php', $work . '/config.php');

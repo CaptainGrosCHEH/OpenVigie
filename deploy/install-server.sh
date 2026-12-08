@@ -151,6 +151,10 @@ else
   [[ -f "$INSTALL_DIR/.ssl" ]] && SSL=$(cat "$INSTALL_DIR/.ssl")
   [[ $SSL == letsencrypt && -z $EMAIL ]] && EMAIL="admin@${DOMAIN#*.}"
   [[ $RUSTDESK == ask ]] && RUSTDESK=no
+  # base utilisée par l'installation existante (config.php, ou data/database.php après l'assistant de la console)
+  if grep -qs "mysql:" "$INSTALL_DIR/config.php" "$INSTALL_DIR/data/database.php"; then DB=mysql; else DB=sqlite; fi
+  DB_LOCAL=0
+  grep -qsE "mysql:[^']*host=(127\.0\.0\.1|localhost)" "$INSTALL_DIR/config.php" "$INSTALL_DIR/data/database.php" && DB_LOCAL=1
 fi
 [[ $WEB == nginx || $WEB == apache ]] || die "--web doit valoir nginx ou apache"
 [[ $SSL == letsencrypt || $SSL == selfsigned || $SSL == none ]] || die "--ssl invalide"
@@ -167,9 +171,13 @@ step "Installation des paquets système"
 if [[ $FAMILY == debian ]]; then
   export DEBIAN_FRONTEND=noninteractive
   run apt-get update
-  PKGS=(php-cli php-fpm php-sqlite3 php-mysql php-ldap php-mbstring php-curl php-xml rsync cron openssl ca-certificates curl)
+  PKGS=(php-cli php-fpm php-sqlite3 php-mysql php-ldap php-mbstring php-curl php-xml php-zip rsync cron openssl ca-certificates curl)
   [[ $WEB == nginx ]] && PKGS+=(nginx) || PKGS+=(apache2)
-  [[ $DB == mysql ]] && PKGS+=(mariadb-server)
+  # MariaDB : serveur (nouvelle installation ou base locale) et toujours le client (mariadb-dump pour les sauvegardes)
+  if [[ $DB == mysql ]]; then
+    PKGS+=(mariadb-client)
+    if [[ $UPGRADE -eq 0 || ${DB_LOCAL:-0} -eq 1 ]]; then PKGS+=(mariadb-server); fi
+  fi
   if [[ $SSL == letsencrypt ]]; then
     PKGS+=(certbot); [[ $WEB == nginx ]] && PKGS+=(python3-certbot-nginx) || PKGS+=(python3-certbot-apache)
   fi
@@ -181,11 +189,15 @@ else
   run dnf module enable -y php:8.2 || true
   PKGS=(php-cli php-fpm php-pdo php-mysqlnd php-ldap php-mbstring php-xml php-process rsync cronie openssl curl policycoreutils-python-utils)
   [[ $WEB == nginx ]] && PKGS+=(nginx) || PKGS+=(httpd mod_ssl)
-  [[ $DB == mysql ]] && PKGS+=(mariadb-server)
+  if [[ $DB == mysql ]]; then
+    PKGS+=(mariadb)
+    if [[ $UPGRADE -eq 0 || ${DB_LOCAL:-0} -eq 1 ]]; then PKGS+=(mariadb-server); fi
+  fi
   if [[ $SSL == letsencrypt ]]; then
     PKGS+=(certbot); [[ $WEB == nginx ]] && PKGS+=(python3-certbot-nginx) || PKGS+=(python3-certbot-apache)
   fi
   run dnf install -y "${PKGS[@]}"
+  run dnf install -y php-pecl-zip || warn "php-pecl-zip indisponible : applications portables possibles, sans détection automatique des .exe"
   WEBUSER=apache
   run systemctl enable --now crond
 fi
@@ -194,9 +206,15 @@ ok "paquets installés"
 PHPV=$(php -r 'echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION;')
 php -r 'exit(PHP_VERSION_ID >= 80100 ? 0 : 1);' || die "PHP $PHPV détecté : PHP 8.1 minimum requis (Debian 11 : ajoutez le dépôt packages.sury.org/php)"
 PHPMODS=$(php -m)
-for ext in pdo_sqlite mbstring openssl ldap; do
+for ext in pdo_sqlite mbstring openssl ldap zip; do
   grep -qix "$ext" <<<"$PHPMODS" || warn "extension PHP $ext absente"
 done
+MYSQL_CLI=""
+if [[ $DB == mysql ]]; then
+  grep -qix pdo_mysql <<<"$PHPMODS" || die "extension PHP pdo_mysql absente : installez php$PHPV-mysql (Debian) ou php-mysqlnd (RHEL) puis relancez"
+  MYSQL_CLI=$(command -v mariadb || command -v mysql || true)
+  command -v mariadb-dump >/dev/null || command -v mysqldump >/dev/null || warn "mariadb-dump absent : la sauvegarde nocturne échouera"
+fi
 ok "PHP $PHPV"
 
 if [[ $FAMILY == debian ]]; then
@@ -259,10 +277,10 @@ mkdir -p "$INSTALL_DIR/data/packages" "$INSTALL_DIR/data/agent"
 cp -f "$SRC_SERVER/data/.htaccess" "$INSTALL_DIR/data/.htaccess"
 rm -f "$INSTALL_DIR"/data/agent/parcagent-* # anciens binaires (ParcAdmin)
 # dépôt Git (sans binaires) : compilation de l'agent si Go est présent
-if ! compgen -G "$SRC_SERVER/data/agent/vigie-agent-*" >/dev/null && command -v go >/dev/null && [[ -x "$SRC_ROOT/agent/build.sh" ]]; then
+if ! compgen -G "$SRC_SERVER/data/agent/vigie-agent-*" >/dev/null && command -v go >/dev/null && [[ -f "$SRC_ROOT/agent/build.sh" ]]; then
   APPVER=$(sed -n "s/^define('APP_VERSION', '\([^']*\)');/\1/p" "$SRC_SERVER/app/bootstrap.php")
   info "compilation de l'agent $APPVER (Go)…"
-  run "$SRC_ROOT/agent/build.sh" "$APPVER" || warn "compilation de l'agent impossible"
+  run sh "$SRC_ROOT/agent/build.sh" "$APPVER" || warn "compilation de l'agent impossible"
 fi
 if compgen -G "$SRC_SERVER/data/agent/vigie-agent-*" >/dev/null; then
   cp -f "$SRC_SERVER"/data/agent/vigie-agent-* "$SRC_SERVER/data/agent/VERSION" "$INSTALL_DIR/data/agent/"
@@ -275,18 +293,46 @@ echo "$WEB" >"$INSTALL_DIR/.web"
 echo "$SSL" >"$INSTALL_DIR/.ssl"
 
 # ---------------------------------------------------------------- base de données
+if [[ $UPGRADE -eq 1 && $DB == mysql && ${DB_LOCAL:-0} -eq 1 ]]; then
+  run systemctl enable --now mariadb || warn "service mariadb introuvable ou arrêté"
+fi
 if [[ $UPGRADE -eq 0 ]]; then
   step "Base de données : $DB"
   if [[ $DB == mysql ]]; then
-    run systemctl enable --now mariadb
+    run systemctl enable --now mariadb || die "MariaDB ne démarre pas — détails : journalctl -u mariadb"
+    [[ -n $MYSQL_CLI ]] || die "client MariaDB (commande mariadb) introuvable"
+    # réglages adaptés à OpenVigie (mémoire selon le serveur, UTF-8 complet, accès local)
+    MYCNF_DIR=/etc/mysql/mariadb.conf.d; [[ -d $MYCNF_DIR ]] || MYCNF_DIR=/etc/my.cnf.d
+    if [[ -d $MYCNF_DIR && ! -f $MYCNF_DIR/90-openvigie.cnf ]]; then
+      MEM_MB=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
+      POOL_MB=$(( MEM_MB / 4 ))
+      if (( POOL_MB < 128 )); then POOL_MB=128; fi
+      if (( POOL_MB > 4096 )); then POOL_MB=4096; fi
+      printf '%s\n' "# OpenVigie — généré par install-server.sh" "[mysqld]" \
+        "bind-address            = 127.0.0.1" \
+        "character-set-server    = utf8mb4" \
+        "collation-server        = utf8mb4_unicode_ci" \
+        "innodb_buffer_pool_size = ${POOL_MB}M" \
+        "innodb_flush_log_at_trx_commit = 2" \
+        "max_connections         = 200" >"$MYCNF_DIR/90-openvigie.cnf"
+      run systemctl restart mariadb || die "MariaDB ne redémarre pas avec $MYCNF_DIR/90-openvigie.cnf — détails : journalctl -u mariadb"
+      ok "MariaDB réglé : cache InnoDB ${POOL_MB} Mo, accès local uniquement"
+    fi
     DB_PASS=$(randpw 24)
-    mysql <<SQL >>"$LOG" 2>&1
+    # compte déclaré pour « localhost » et « 127.0.0.1 » : la connexion marche avec ou sans résolution des noms
+    "$MYSQL_CLI" >>"$LOG" 2>&1 <<SQL || die "création de la base MariaDB impossible — détails : $LOG"
 CREATE DATABASE IF NOT EXISTS openvigie CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 CREATE USER IF NOT EXISTS 'openvigie'@'localhost' IDENTIFIED BY '$DB_PASS';
 ALTER USER 'openvigie'@'localhost' IDENTIFIED BY '$DB_PASS';
+CREATE USER IF NOT EXISTS 'openvigie'@'127.0.0.1' IDENTIFIED BY '$DB_PASS';
+ALTER USER 'openvigie'@'127.0.0.1' IDENTIFIED BY '$DB_PASS';
 GRANT ALL PRIVILEGES ON openvigie.* TO 'openvigie'@'localhost';
+GRANT ALL PRIVILEGES ON openvigie.* TO 'openvigie'@'127.0.0.1';
 FLUSH PRIVILEGES;
 SQL
+    # vérification avec le compte de l'application, comme le fera PHP
+    php -r 'new PDO("mysql:host=127.0.0.1;dbname=openvigie;charset=utf8mb4", "openvigie", $argv[1]);' -- "$DB_PASS" >>"$LOG" 2>&1 \
+      || die "connexion à MariaDB avec le compte openvigie impossible — détails : $LOG"
     DB_BLOCK="    'db' => [
         'dsn'  => 'mysql:host=127.0.0.1;dbname=openvigie;charset=utf8mb4',
         'user' => 'openvigie',
@@ -383,7 +429,7 @@ step "Configuration de $WEB"
 if [[ $WEB == nginx ]]; then
   if [[ $FAMILY == debian ]]; then VHOST=/etc/nginx/sites-available/openvigie; else VHOST=/etc/nginx/conf.d/openvigie.conf; fi
   PHP_LOC="
-    location / { try_files \$uri \$uri/ /index.php?\$query_string; }
+    location / { try_files \$uri \$uri/ =404; }   # toutes les pages passent par index.php?p=… : pas de renvoi des adresses inconnues
     location ~ \\.php\$ {
         try_files \$uri =404;
         fastcgi_pass unix:$FPM_SOCK;
@@ -584,9 +630,18 @@ CODE=$(curl -sk -o /dev/null -w '%{http_code}' --resolve "$DOMAIN:443:127.0.0.1"
 if [[ $CODE == 200 ]]; then ok "console joignable (${SERVER_URL})"; else warn "la console répond HTTP $CODE — voir les journaux de $WEB"; fi
 API=$(curl -sk --resolve "$DOMAIN:443:127.0.0.1" --resolve "$DOMAIN:80:127.0.0.1" -X POST "${SERVER_URL}api.php?a=enroll" -d '{}' || true)
 [[ $API == *"invalide"* ]] && ok "API des agents opérationnelle" || warn "réponse inattendue de l'API : $API"
-DATA=$(curl -sk -o /dev/null -w '%{http_code}' --resolve "$DOMAIN:443:127.0.0.1" --resolve "$DOMAIN:80:127.0.0.1" "${SERVER_URL}../data/secret.key" || true)
-if [[ $CODE == 200 ]]; then
-  [[ $DATA != 200 ]] && ok "dossier data/ non exposé" || warn "data/ semble accessible depuis le web !"
+# data/ est hors de la racine web : on vérifie que le CONTENU de secret.key ne sort jamais
+# (un code 200 seul ne prouve rien : la console répond à toute adresse inconnue par sa page de connexion)
+if [[ $CODE == 200 && -f "$INSTALL_DIR/data/secret.key" ]]; then
+  EXPOSED=""
+  PROBE=$(mktemp)
+  for path in "data/secret.key" "../data/secret.key" "_openvigie_files/secret.key" "%2e%2e/data/secret.key"; do
+    curl -sk --path-as-is -o "$PROBE" --resolve "$DOMAIN:443:127.0.0.1" --resolve "$DOMAIN:80:127.0.0.1" "${SERVER_URL}${path}" || true
+    if [[ -s $PROBE ]] && cmp -s "$PROBE" "$INSTALL_DIR/data/secret.key"; then EXPOSED="$EXPOSED /$path"; fi
+  done
+  rm -f "$PROBE"
+  if [[ -z $EXPOSED ]]; then ok "dossier data/ non exposé (clé secrète introuvable depuis le web)"
+  else warn "data/ accessible depuis le web :$EXPOSED — vérifiez la racine du site ($INSTALL_DIR/public) dans la configuration de $WEB"; fi
 fi
 
 # ---------------------------------------------------------------- résumé

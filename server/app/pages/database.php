@@ -137,13 +137,15 @@ page_title('Base de données');
     <h2><span class="stepn">1</span> Installer MariaDB et l'extension PHP</h2>
     <p>Extension PHP <span class="mono">pdo_mysql</span> : <?= $hasPdo ? '<span class="badge ok">✓ installée</span>' : '<span class="badge crit">✗ absente</span>' ?></p>
     <p>Sur le serveur (Debian / Ubuntu), en root — MariaDB peut aussi être installé sur une autre machine :</p>
-    <pre class="lib-code" id="cmd-install">apt install -y mariadb-server php<?= $phpv ?>-mysql
+    <pre class="lib-code" id="cmd-install">apt install -y mariadb-server mariadb-client php<?= $phpv ?>-mysql
 systemctl restart php<?= $phpv ?>-fpm 2>/dev/null || systemctl restart apache2
 
 mariadb &lt;&lt;'SQL'
 CREATE DATABASE openvigie CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 CREATE USER 'openvigie'@'localhost' IDENTIFIED BY '<?= h($suggestPass) ?>';
+CREATE USER 'openvigie'@'127.0.0.1' IDENTIFIED BY '<?= h($suggestPass) ?>';
 GRANT ALL PRIVILEGES ON openvigie.* TO 'openvigie'@'localhost';
+GRANT ALL PRIVILEGES ON openvigie.* TO 'openvigie'@'127.0.0.1';
 FLUSH PRIVILEGES;
 SQL</pre>
     <p><button type="button" class="sm" data-copy-el="cmd-install">Copier les commandes</button>

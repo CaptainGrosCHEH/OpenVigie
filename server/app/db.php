@@ -17,6 +17,7 @@ function db(): PDO
     if (str_starts_with($dsn, 'mysql:')) {
         $opts[PDO::MYSQL_ATTR_FOUND_ROWS]   = true;
         $opts[PDO::MYSQL_ATTR_INIT_COMMAND] = 'SET NAMES utf8mb4';
+        $opts[PDO::MYSQL_ATTR_USE_BUFFERED_QUERY] = true;
     }
     if (str_starts_with($dsn, 'sqlite:')) {
         $dir = dirname(substr($dsn, 7));
@@ -254,8 +255,8 @@ function migrations(): array
              'mysql' => 'CREATE TABLE IF NOT EXISTS notify_queue (id INT AUTO_INCREMENT PRIMARY KEY, created_at BIGINT NOT NULL, event VARCHAR(20), level VARCHAR(20),
                 agent_id INT NULL, alert_key VARCHAR(120), title VARCHAR(255), body TEXT, sent_at BIGINT NULL, attempts INT DEFAULT 0, error VARCHAR(500),
                 INDEX (sent_at), INDEX (alert_key)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4'],
-            ['sqlite' => 'CREATE INDEX IF NOT EXISTS notify_queue_sent ON notify_queue (sent_at)', 'mysql' => 'SELECT 1'],
-            ['sqlite' => 'CREATE INDEX IF NOT EXISTS notify_queue_key ON notify_queue (alert_key)', 'mysql' => 'SELECT 1'],
+            ['sqlite' => 'CREATE INDEX IF NOT EXISTS notify_queue_sent ON notify_queue (sent_at)', 'mysql' => null], // index déjà créé avec la table
+            ['sqlite' => 'CREATE INDEX IF NOT EXISTS notify_queue_key ON notify_queue (alert_key)', 'mysql' => null],
             'ALTER TABLE agents ADD COLUMN critical INTEGER DEFAULT 0',
             'ALTER TABLE group_packages ADD COLUMN timing VARCHAR(10)',
         ],
@@ -270,7 +271,8 @@ function apply_migrations(PDO $pdo, string $driver, int $from, ?callable $done =
         foreach ($steps as $i => $step) {
             try {
                 if (is_callable($step)) { $step($pdo); continue; }
-                $sql = is_array($step) ? $step[$driver] : $step;
+                $sql = is_array($step) ? ($step[$driver] ?? null) : $step;
+                if ($sql === null || $sql === '') continue; // étape sans objet pour ce moteur
                 $pdo->exec($sql);
             } catch (PDOException $e) {
                 // colonne ou index déjà présent (migration partiellement appliquée) : on continue

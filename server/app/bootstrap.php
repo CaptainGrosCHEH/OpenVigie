@@ -4,7 +4,7 @@
 declare(strict_types=1);
 
 define('APP_ROOT', dirname(__DIR__));
-define('APP_VERSION', '0.7.0');
+define('APP_VERSION', '0.7.2');
 
 // config.php : propre à chaque serveur (écrit par deploy/install-server.sh, jamais versionné) ;
 // à défaut, les valeurs d'exemple de config.sample.php (essai, développement)

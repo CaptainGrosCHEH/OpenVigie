@@ -96,8 +96,9 @@ $ErrorActionPreference = 'SilentlyContinue'
 $paths = @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*')
 Get-ChildItem Registry::HKEY_USERS | Where-Object { $_.PSChildName -match '^S-1-5-21-[\d-]+$' } | ForEach-Object { $paths += "Registry::HKEY_USERS\$($_.PSChildName)\Software\Microsoft\Windows\CurrentVersion\Uninstall\*" }
 $list = foreach ($p in $paths) {
+  $sid = if ($p -match 'HKEY_USERS\\([^\\]+)\\') { $matches[1] } else { '' }
   Get-ItemProperty $p | Where-Object { $_.DisplayName -and $_.SystemComponent -ne 1 -and -not $_.ParentKeyName -and $_.ReleaseType -notmatch 'Update|Hotfix' } |
-    ForEach-Object { [ordered]@{ name = ("$($_.DisplayName)").Trim(); version = ("$($_.DisplayVersion)").Trim(); publisher = ("$($_.Publisher)").Trim(); key = $_.PSChildName; msi = [bool]$_.WindowsInstaller; uninstall = ("$($_.UninstallString)").Trim(); quiet = ("$($_.QuietUninstallString)").Trim() } }
+    ForEach-Object { [ordered]@{ name = ("$($_.DisplayName)").Trim(); version = ("$($_.DisplayVersion)").Trim(); publisher = ("$($_.Publisher)").Trim(); key = $_.PSChildName; msi = [bool]$_.WindowsInstaller; uninstall = ("$($_.UninstallString)").Trim(); quiet = ("$($_.QuietUninstallString)").Trim(); sid = $sid } }
 }
 [IO.File]::WriteAllText('__OUT__', (ConvertTo-Json -InputObject @($list) -Depth 3 -Compress), (New-Object System.Text.UTF8Encoding $false))
 `
@@ -207,6 +208,7 @@ type winSoftware struct {
 	MSI       bool   `json:"msi"`
 	Uninstall string `json:"uninstall"`
 	Quiet     string `json:"quiet"`
+	Sid       string `json:"sid"` // installé dans le profil d'un utilisateur (HKEY_USERS\<sid>)
 }
 
 func installedSoftwareFull() []winSoftware {
@@ -240,27 +242,41 @@ func uninstallCommandFor(name string, exact bool) (string, error) {
 		if ln == "" || (exact && n != ln) || (!exact && !strings.Contains(n, ln)) {
 			continue
 		}
-		switch {
-		case s.MSI || (strings.HasPrefix(s.Key, "{") && strings.Contains(strings.ToLower(s.Uninstall), "msiexec")):
-			cmds = append(cmds, "msiexec /x "+s.Key+" /qn /norestart")
-		case s.Quiet != "":
-			cmds = append(cmds, s.Quiet)
-		case s.Uninstall != "":
-			u := quoteExePath(s.Uninstall)
-			lu := strings.ToLower(u)
-			switch {
-			case strings.Contains(lu, "unins0"): // Inno Setup
-				u += " /VERYSILENT /SUPPRESSMSGBOXES /NORESTART"
-			default: // NSIS et la plupart des autres
-				u += " /S"
-			}
-			cmds = append(cmds, u)
+		if c := silentUninstall(s); c != "" {
+			cmds = append(cmds, c)
 		}
 	}
 	if len(cmds) == 0 {
 		return "", errNotFound(name)
 	}
 	return strings.Join(cmds, " & "), nil
+}
+
+// silentUninstall : commande de désinstallation sans question d'un logiciel du registre
+func silentUninstall(s winSoftware) string {
+	switch {
+	case s.MSI || (strings.HasPrefix(s.Key, "{") && strings.Contains(strings.ToLower(s.Uninstall), "msiexec")):
+		return "msiexec /x " + s.Key + " /qn /norestart"
+	case s.Quiet != "":
+		return s.Quiet
+	case s.Uninstall != "":
+		u := quoteExePath(s.Uninstall)
+		lu := strings.ToLower(u)
+		switch {
+		case strings.Contains(lu, "onedrivesetup.exe"): // OneDrive : « /uninstall » suffit, il est silencieux
+			if !strings.Contains(lu, "/uninstall") {
+				u += " /uninstall"
+			}
+		case strings.Contains(lu, "unins0"): // Inno Setup
+			u += " /VERYSILENT /SUPPRESSMSGBOXES /NORESTART"
+		case strings.Contains(lu, "update.exe") && strings.Contains(lu, "--uninstall"): // Squirrel (Teams classique, Slack…)
+			u += " -s"
+		default: // NSIS et la plupart des autres
+			u += " /S"
+		}
+		return u
+	}
+	return ""
 }
 
 // quoteExePath met entre guillemets un chemin d'exécutable contenant des espaces

@@ -502,6 +502,18 @@ func (a *Agent) uninstallByName(name string, cancel <-chan struct{}) cmdResult {
 		return cmdResult{Code: -1, Output: "nom de logiciel manquant", Err: fmt.Errorf("nom manquant")}
 	}
 	invalidateSoftwareCache()
+	// Windows : installé dans le profil d'un utilisateur (OneDrive, Teams…) → exécuté dans sa session
+	var userOut string
+	if r, handled := uninstallPerUser(name, cancel); handled {
+		invalidateSoftwareCache()
+		if r.Err == nil && softwarePresent(name) {
+			r.Code, r.Err = -1, fmt.Errorf("toujours présent")
+			r.Output += "\n[la commande s'est terminée mais le logiciel est toujours présent]"
+		}
+		return r
+	} else {
+		userOut = r.Output
+	}
 	cmdline, err := uninstallCommandFor(name, true)
 	if err != nil {
 		if _, ok := err.(notFoundError); ok {
@@ -510,11 +522,12 @@ func (a *Agent) uninstallByName(name string, cancel <-chan struct{}) cmdResult {
 		return cmdResult{Code: -1, Output: err.Error(), Err: err}
 	}
 	log.Printf("désinstallation de « %s » : %s", name, cmdline)
-	r := runCmdOpts(shellCommand(cmdline), packageTimeout, runOpts{cancel: cancel, watch: func() bool {
+	// 15 min : un désinstalleur qui attend une réponse invisible ne bloque pas la tâche 45 min
+	r := runCmdOpts(shellCommand(cmdline), 15*time.Minute, runOpts{cancel: cancel, watch: func() bool {
 		invalidateSoftwareCache()
 		return !softwarePresent(name)
 	}})
-	r.Output = "Commande : " + cmdline + "\n" + r.Output
+	r.Output = strings.TrimSpace(userOut+"\n") + "\nCommande : " + cmdline + "\n" + r.Output
 	if r.Err == nil && exitOK(r.Code) {
 		invalidateSoftwareCache()
 		if softwarePresent(name) {
