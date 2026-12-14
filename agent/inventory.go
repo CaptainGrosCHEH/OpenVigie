@@ -31,7 +31,7 @@ func collectInventory() map[string]any {
 		"hostname":      hostname(),
 		"platform":      platformName(),
 		"arch":          runtime.GOARCH,
-		"machine_id":    machineID(),
+		"machine_id":    agentMachineID(),
 		"network":       networkInterfaces(),
 	}
 	collectPlatformInventory(inv)

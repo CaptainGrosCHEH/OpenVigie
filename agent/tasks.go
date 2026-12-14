@@ -352,7 +352,9 @@ func (a *Agent) execPackage(p *Package, action string, cancel <-chan struct{}) c
 		cmd.Dir = dir
 	}
 	opts := runOpts{cancel: cancel}
-	if p.DetectType != "" && p.DetectType != "none" && p.DetectType != "command" {
+	isMSI := strings.Contains(strings.ToLower(cmdline), "msiexec") || strings.HasSuffix(strings.ToLower(p.FileName), ".msi")
+	// Windows Installer rend toujours la main proprement : pas d'arrêt anticipé (il couperait la fin de l'installation)
+	if !isMSI && p.DetectType != "" && p.DetectType != "none" && p.DetectType != "command" {
 		want := action != "uninstall"
 		opts.watch = func() bool {
 			invalidateSoftwareCache()
@@ -360,7 +362,22 @@ func (a *Agent) execPackage(p *Package, action string, cancel <-chan struct{}) c
 			return known && present == want
 		}
 	}
-	return runCmdOpts(cmd, packageTimeout, opts)
+	r := runCmdOpts(cmd, packageTimeout, opts)
+	// 1618 : une autre installation Windows Installer est en cours (Windows Update…) : on patiente
+	for i := 0; r.Code == 1618 && i < 6; i++ {
+		log.Printf("%s %s : une autre installation est en cours (1618), nouvel essai dans 2 min", action, p.Name)
+		select {
+		case <-time.After(2 * time.Minute):
+		case <-cancel:
+			return r
+		}
+		cmd = shellCommand(cmdline)
+		if dir != "" {
+			cmd.Dir = dir
+		}
+		r = runCmdOpts(cmd, packageTimeout, opts)
+	}
+	return r
 }
 
 // detect renvoie (connu, présent)
@@ -456,8 +473,13 @@ func (a *Agent) runPolicy() {
 		} else if known {
 			invalidateSoftwareCache()
 			if _, now := detect(p); now != wantPresent {
-				res = "failed"
-				r.Output += "\n[commande terminée mais la détection ne confirme pas le résultat]"
+				if r.Code == 3010 || r.Code == 1641 {
+					// redémarrage requis : le résultat ne sera visible qu'après ; revérifié au prochain passage
+					r.Output += "\n[redémarrage nécessaire pour terminer — vérifié après le redémarrage du poste]"
+				} else {
+					res = "failed"
+					r.Output += "\n[commande terminée mais la détection ne confirme pas le résultat]"
+				}
 			}
 		}
 		if res == "failed" {

@@ -316,3 +316,5 @@ table.quickcat tr.cat-h th{background:#f5f7fb;font-size:12px;text-transform:uppe
 .star{background:none;border:0;padding:0 4px;font-size:22px;line-height:1;color:var(--muted);cursor:pointer;vertical-align:middle;box-shadow:none}
 .star.on{color:#f2a900}
 .star:hover{color:#f2a900;background:none}
+#proc-t tr.proc-sub td{background:#fafbfd;font-size:12px}
+#proc-t .proc-tog{text-decoration:none;color:inherit;font-weight:600}

@@ -48,7 +48,8 @@ if ($action === 'enroll') {
     $hostname = clean_hostname((string)($data['hostname'] ?? ''));
     $uuid = uuid4();
     $secret = bin2hex(random_bytes(32));
-    $existing = $machineId !== '' ? row('SELECT id FROM agents WHERE machine_id = ?', [$machineId]) : null;
+    $legacyId = substr((string)($data['legacy_id'] ?? ''), 0, 128);
+    $existing = enroll_match($machineId, $legacyId, $hostname);
     $fields = [
         'uuid' => $uuid, 'secret' => $secret, 'machine_id' => $machineId ?: null,
         'hostname' => $hostname, 'platform' => $platform($data['platform'] ?? ''),
@@ -222,6 +223,22 @@ switch ($action) {
             }
         }
 
+        // liste des processus : relevée seulement pendant qu'un technicien la consulte
+        if (isset($data['processes']) && is_array($data['processes'])) {
+            $plist = [];
+            foreach (array_slice($data['processes'], 0, 1500) as $p) {
+                if (!is_array($p)) continue;
+                $plist[] = [(int)($p['pid'] ?? 0), mb_substr(utf8_clean((string)($p['name'] ?? '')), 0, 120),
+                    mb_substr(utf8_clean((string)($p['user'] ?? '')), 0, 80), max(0, (int)($p['mem'] ?? 0)),
+                    round((float)($p['cpu'] ?? -1), 1), max(0, (int)($p['thr'] ?? 0))];
+            }
+            $pjson = json_encode($plist, JSON_UNESCAPED_UNICODE);
+            if (db_update('agent_processes', ['ts' => time(), 'data' => $pjson], 'agent_id = ?', [$aid]) === 0
+                && !val('SELECT 1 FROM agent_processes WHERE agent_id = ?', [$aid])) {
+                db_insert('agent_processes', ['agent_id' => $aid, 'ts' => time(), 'data' => $pjson]);
+            }
+        }
+
         $cancel = array_map('intval', array_column(rows("SELECT id FROM tasks WHERE agent_id = ? AND status = 'cancelling'", [$aid]), 'id'));
         $live = (int)($agent['live_until'] ?? 0) > time();
         api_out([
@@ -237,12 +254,19 @@ switch ($action) {
             'update' => $update,
             'updates' => update_config(),
             'signing' => ['pub' => signing_pub(), 'chain' => signing_chain()],
+            'processes' => (int)($agent['proc_until'] ?? 0) > time(),
             'watch_services' => array_values(array_filter(array_map('trim',
                 explode(',', (string)setting('watch_services_' . $agent['platform'], ''))))),
         ]);
 
     // -------------------------------------------------------------- inventaire
     case 'inventory':
+        // identifiant matériel (agents enrôlés avant 0.7.3 : fiche identifiée par MachineGuid, partagé par les clones)
+        $hw = substr((string)($data['machine_id'] ?? ''), 0, 128);
+        if (str_starts_with($hw, 'hw:') && $hw !== (string)$agent['machine_id']
+            && !val('SELECT 1 FROM agents WHERE machine_id = ? AND id <> ?', [$hw, $aid])) {
+            db_update('agents', ['machine_id' => $hw], 'id = ?', [$aid]);
+        }
         $inv = $data;
         $software = is_array($inv['software'] ?? null) ? $inv['software'] : [];
         unset($inv['software']);
@@ -452,9 +476,23 @@ function send_file(string $path): never
         header('X-Accel-Redirect: /_openvigie_files/' . str_replace(DIRECTORY_SEPARATOR, '/', substr($real, strlen($data) + 1)));
         exit;
     }
+    // sans X-Accel (Apache) : envoi par PHP, avec reprise (Range) pour les agents dont le transfert a été coupé
+    @set_time_limit(0);
+    $size = (int)filesize($path);
+    $from = 0;
+    if (preg_match('/^bytes=(\d+)-$/', (string)($_SERVER['HTTP_RANGE'] ?? ''), $m)) {
+        $from = (int)$m[1];
+        if ($from >= $size) { http_response_code(416); header("Content-Range: bytes */$size"); exit; }
+        http_response_code(206);
+        header("Content-Range: bytes $from-" . ($size - 1) . "/$size");
+    }
+    header('Accept-Ranges: bytes');
     header('Content-Type: application/octet-stream');
-    header('Content-Length: ' . filesize($path));
+    header('Content-Length: ' . ($size - $from));
     header('Content-Disposition: attachment; filename="' . basename($path) . '"');
-    readfile($path);
+    $fh = fopen($path, 'rb');
+    fseek($fh, $from);
+    while (!feof($fh) && !connection_aborted()) { echo fread($fh, 1048576); flush(); }
+    fclose($fh);
     exit;
 }

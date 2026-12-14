@@ -56,9 +56,9 @@ if (can('admin') && (!$bk || empty($bk['ok']) || (int)$bk['at'] < $now - 2 * 864
         ? 'la dernière sauvegarde du serveur a échoué : ' . mb_strimwidth((string)($bk['error'] ?? ''), 0, 80, '…') : 'dernière sauvegarde du serveur il y a plus de 2 jours'),
         'href' => url('database')];
 }
-$add($outdated, 'info', 'agent(s) pas encore en version ' . $latest, url('agents', ['sort' => 'agent']));
-$add((int)val('SELECT COUNT(*) FROM agents WHERE inventory_at IS NULL'), 'info', 'poste(s) sans inventaire', url('agents'));
-$add((int)val("SELECT COUNT(*) FROM agents WHERE rustdesk_id IS NULL OR rustdesk_id = ''"), 'info', 'poste(s) sans prise en main RustDesk', url('agents'));
+$add($outdated, 'info', 'agent(s) pas encore en version ' . $latest, url('agents', ['state' => 'outdated', 'sort' => 'agent']));
+$add((int)val('SELECT COUNT(*) FROM agents WHERE inventory_at IS NULL'), 'info', 'poste(s) sans inventaire', url('agents', ['state' => 'noinv']));
+$add((int)val("SELECT COUNT(*) FROM agents WHERE rustdesk_id IS NULL OR rustdesk_id = ''"), 'info', 'poste(s) sans prise en main RustDesk', url('agents', ['state' => 'nord']));
 
 $top = [
     'cpu' => rows('SELECT id, hostname, platform, cpu_pct v FROM agents WHERE last_seen >= ? AND cpu_pct IS NOT NULL ORDER BY cpu_pct DESC LIMIT 6', [$since]),

@@ -397,3 +397,6 @@ func uninstallCommandFor(name string, exact bool) (string, error) {
 func rustdeskConfigFiles() []string {
 	return []string{"/var/root/Library/Preferences/com.carriez.RustDesk/RustDesk.toml", "/Users/*/Library/Preferences/com.carriez.RustDesk/RustDesk.toml"}
 }
+
+// platformHardwareUUID : IOPlatformUUID, propre à chaque Mac
+func platformHardwareUUID() string { return machineID() }

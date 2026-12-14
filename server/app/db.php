@@ -260,6 +260,12 @@ function migrations(): array
             'ALTER TABLE agents ADD COLUMN critical INTEGER DEFAULT 0',
             'ALTER TABLE group_packages ADD COLUMN timing VARCHAR(10)',
         ],
+        14 => [
+            // 0.7.4 : liste des processus (dernier relevé, demandé à la demande depuis la console)
+            ['sqlite' => 'CREATE TABLE IF NOT EXISTS agent_processes (agent_id INTEGER PRIMARY KEY, ts INTEGER, data TEXT)',
+             'mysql' => 'CREATE TABLE IF NOT EXISTS agent_processes (agent_id INT PRIMARY KEY, ts BIGINT, data MEDIUMTEXT) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4'],
+            'ALTER TABLE agents ADD COLUMN proc_until INTEGER DEFAULT 0',
+        ],
     ];
 }
 

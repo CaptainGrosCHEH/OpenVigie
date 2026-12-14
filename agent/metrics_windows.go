@@ -238,3 +238,20 @@ func osInfo() (string, string) {
 	}
 	return osCache.name, osCache.ver
 }
+
+// platformHardwareUUID : UUID SMBIOS de la carte mère (propre à chaque machine, même clonée)
+func platformHardwareUUID() string {
+	r := runCmd(plainCommand(powershellExe(), "-NoProfile", "-NonInteractive", "-Command",
+		"(Get-CimInstance Win32_ComputerSystemProduct).UUID"), 60*time.Second)
+	if u := strings.TrimSpace(r.Output); validHardwareUUID(u) {
+		return u
+	}
+	// repli : wmic (anciens Windows)
+	r = runCmd(plainCommand("wmic", "csproduct", "get", "uuid"), 60*time.Second)
+	for _, l := range strings.Split(r.Output, "\n") {
+		if l = strings.TrimSpace(l); validHardwareUUID(l) {
+			return l
+		}
+	}
+	return ""
+}

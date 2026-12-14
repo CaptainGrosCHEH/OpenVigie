@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
@@ -89,6 +90,7 @@ type HeartbeatResp struct {
 	Cancel         []int64      `json:"cancel"`
 	Updates        *UpdCfg      `json:"updates"`
 	Signing        *SigningInfo `json:"signing"`
+	Processes      bool         `json:"processes"` // la console affiche la liste des processus : l'envoyer
 }
 
 type Agent struct {
@@ -101,6 +103,7 @@ type Agent struct {
 	aborted sync.Map    // tâches annulées avant leur démarrage
 
 	policyQueued    atomic.Bool
+	wantProcesses   atomic.Bool
 	inventoryQueued atomic.Bool
 	rustdeskQueued  atomic.Bool
 	updateQueued    atomic.Bool
@@ -132,6 +135,26 @@ func cmdRun() {
 		}
 		log.Printf("configuration absente (%v) — nouvelle tentative dans 60 s", err)
 		time.Sleep(60 * time.Second)
+	}
+	// image disque contenant un agent déjà enrôlé : ce poste prend sa propre identité
+	if checkCloned(cfg) {
+		for _, f := range []string{"state.json", "deferred.json", "busy.json", "updates.json"} {
+			_ = os.Remove(filepath.Join(configDir(), f))
+		}
+		for cfg.AgentID == "" {
+			if cfg.Token == "" {
+				log.Printf("poste cloné sans jeton d'enrôlement : réinstallez l'agent (--token)")
+				time.Sleep(10 * time.Minute)
+				continue
+			}
+			if err := enroll(cfg); err != nil {
+				log.Printf("enrôlement du poste cloné : %v — nouvel essai dans 2 min", err)
+				time.Sleep(2 * time.Minute)
+				continue
+			}
+			_ = saveConfig(cfg)
+			log.Printf("poste enrôlé sous sa propre identité : %s", cfg.AgentID)
+		}
 	}
 	a := &Agent{cfg: cfg, client: newClient(cfg), state: newState(), jobs: make(chan func(), 64), light: make(chan func(), 32)}
 	go ensureShutdownHook() // installations et mises à jour à l'arrêt du poste, attente des installations en cours
@@ -187,6 +210,9 @@ func (a *Agent) loop() {
 		}
 		hb := buildHeartbeat(a.cfg, a.state)
 		hb["services"] = servicesStatus(a.watch)
+		if a.wantProcesses.Load() { // seulement pendant qu'un technicien regarde la liste
+			hb["processes"] = processSnapshot()
+		}
 		body, err := a.client.post("heartbeat", hb)
 		if err != nil {
 			failures++
@@ -212,6 +238,10 @@ func (a *Agent) loop() {
 			log.Printf("réponse heartbeat invalide : %v", err)
 			time.Sleep(interval)
 			continue
+		}
+		a.wantProcesses.Store(r.Processes)
+		if !r.Processes {
+			resetProcessSamples()
 		}
 		if r.Interval >= 3 {
 			interval = time.Duration(r.Interval) * time.Second

@@ -20,7 +20,9 @@ type Config struct {
 	Token   string `json:"token"`
 	AgentID string `json:"agent_id"`
 	Secret  string `json:"secret"`
-	CAFile  string `json:"ca_file,omitempty"`
+	// HardwareID : machine sur laquelle l'agent a été enrôlé (détection des images disque clonées)
+	HardwareID string `json:"hardware_id,omitempty"`
+	CAFile     string `json:"ca_file,omitempty"`
 	// PinSHA256 : empreinte SHA-256 du certificat du serveur (certificat auto-signé)
 	PinSHA256 string `json:"pin_sha256,omitempty"`
 	// SigningKey : clé publique de signature de l'administrateur (base64 SPKI) ; non vide = mode signé

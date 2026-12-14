@@ -240,7 +240,7 @@ function create_task(int $agentId, string $type, array $payload = [], ?int $pack
 function delete_agent(int $id): void
 {
     db_tx(function () use ($id) {
-        foreach (['group_members', 'package_state', 'tasks', 'software', 'metrics', 'metrics_hourly', 'alerts', 'package_updates', 'software_updates', 'package_exclusions', 'notify_queue'] as $t) {
+        foreach (['group_members', 'package_state', 'tasks', 'software', 'metrics', 'metrics_hourly', 'alerts', 'package_updates', 'software_updates', 'package_exclusions', 'notify_queue', 'agent_processes'] as $t) {
             q("DELETE FROM $t WHERE agent_id = ?", [$id]);
         }
         q('DELETE FROM agents WHERE id = ?', [$id]);
@@ -455,4 +455,29 @@ const SOURCE_URL = 'https://github.com/CaptainGrosCHEH/openvigie';
 function source_url(): string
 {
     return (string)cfg('source_url', SOURCE_URL);
+}
+
+/**
+ * Fiche existante pour un poste qui s'enrôle.
+ * - identifiant matériel (« hw:<UUID SMBIOS> », agents 0.7.3+) : propre à chaque machine ;
+ * - sinon ancien identifiant (MachineGuid, /etc/machine-id) : partagé par les postes issus d'une même image
+ *   disque sans sysprep. Il ne suffit que si le nom du poste est le même : un clone renommé obtient sa propre
+ *   fiche au lieu de reprendre celle d'un autre (ce qui les faisait se réenrôler à tour de rôle).
+ */
+function enroll_match(string $machineId, string $legacyId, string $hostname): ?array
+{
+    if ($machineId !== '' && str_starts_with($machineId, 'hw:')) {
+        $r = row('SELECT id, hostname, last_seen, public_ip FROM agents WHERE machine_id = ?', [$machineId]);
+        // UUID en double (cartes mères à UUID d'usine identique) : une fiche active à l'instant sous un autre nom,
+        // depuis une autre adresse, est celle d'une autre machine
+        if ($r && !(strcasecmp((string)$r['hostname'], $hostname) !== 0 && (int)$r['last_seen'] > time() - 900
+            && (string)$r['public_ip'] !== client_ip())) return $r;
+        if ($r) return null;
+    }
+    $old = str_starts_with($machineId, 'hw:') ? $legacyId : $machineId;
+    if ($old === '') return null;
+    foreach (rows('SELECT id, hostname, machine_id FROM agents WHERE machine_id = ?', [$old]) as $r) {
+        if (strcasecmp((string)$r['hostname'], $hostname) === 0) return $r;
+    }
+    return null;
 }

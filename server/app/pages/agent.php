@@ -411,6 +411,23 @@ $facts = array_filter([
     </div>
     <div class="card"><h2>Alertes sur la période</h2><div id="mon-alerts" class="small"></div></div>
   </div>
+  <div class="card" id="proc-card">
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+      <h2 style="margin:0">Processus</h2>
+      <?php if (can('tech')): ?><button type="button" class="sm primary" id="proc-go">▶ Afficher les processus en direct</button><?php endif; ?>
+      <label class="inline small"><input type="checkbox" id="proc-group" checked> Regrouper par programme</label>
+      <input type="search" id="proc-q" class="sm" placeholder="Filtrer…" style="width:180px">
+      <span class="small muted" id="proc-info" style="margin-left:auto"></span>
+    </div>
+    <p class="small muted" style="margin:6px 0 0">Relevé uniquement pendant que cette liste est ouverte (toutes les 5 s, quelques millisecondes sur le poste),
+      arrêté automatiquement 2 minutes après la fermeture de la page. Le %CPU apparaît à partir du deuxième relevé.</p>
+    <div style="max-height:520px;overflow:auto;margin-top:8px">
+      <table id="proc-t" class="small"><thead><tr>
+        <th data-k="1" style="cursor:pointer">Programme</th><th data-k="0" style="cursor:pointer">PID</th><th data-k="2" style="cursor:pointer">Utilisateur</th>
+        <th data-k="3" style="cursor:pointer;text-align:right">Mémoire ▼</th><th style="width:18%">% de la RAM</th><th data-k="4" style="cursor:pointer;text-align:right">CPU</th>
+      </tr></thead><tbody><tr><td colspan="6" class="muted">Aucun relevé.</td></tr></tbody></table>
+    </div>
+  </div>
 </div>
 
 <!-- Matériel -->
@@ -702,6 +719,101 @@ $facts = array_filter([
 </div>
 <?php endif; ?>
 <script src="assets/charts.js?v=<?= APP_VERSION ?>"></script>
+<script>
+// Processus : relevés en direct tant que la liste est affichée
+(function () {
+  var id = <?= $id ?>, csrf = <?= json_encode(csrf_token()) ?>, $ = function (x) { return document.getElementById(x); };
+  var data = null, sortK = 3, sortDesc = true, watching = false, poll = null, lastExtend = 0, open = {};
+  try { if (localStorage.getItem('ov-proc-group') === '0') $('proc-group').checked = false; } catch (e) {}
+  function fmt(b) { return b >= 1073741824 ? (b / 1073741824).toFixed(2) + ' Go' : (b / 1048576).toFixed(b >= 104857600 ? 0 : 1) + ' Mo'; }
+  function esc(t) { return (t == null ? '' : String(t)).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function render() {
+    var tb = $('proc-t').tBodies[0];
+    if (!data || !data.list.length) { tb.innerHTML = '<tr><td colspan="6" class="muted">' + (watching ? 'En attente du premier relevé (5 à 10 s)…' : 'Aucun relevé.') + '</td></tr>'; return; }
+    var q = $('proc-q').value.trim().toLowerCase(), grouped = $('proc-group').checked;
+    var list = data.list.filter(function (p) { return !q || (p[1] + ' ' + p[2] + ' ' + p[0]).toLowerCase().indexOf(q) >= 0; });
+    function cmp(a, b) { var x = a[sortK], y = b[sortK]; if (typeof x === 'string') { x = x.toLowerCase(); y = String(y).toLowerCase(); } return (x < y ? -1 : x > y ? 1 : 0) * (sortDesc ? -1 : 1); }
+    var tot = data.mem_total || 0, used = 0;
+    data.list.forEach(function (p) { used += p[3]; });
+    function line(p, cls, first, pidCell) {
+      var pct = tot ? p[3] / tot * 100 : 0;
+      return '<tr class="' + cls + '">' + first + '<td class="mono">' + pidCell + '</td><td>' + esc(p[2]) + '</td>'
+        + '<td style="text-align:right" class="nowrap">' + fmt(p[3]) + '</td>'
+        + '<td><div class="bar mini" title="' + pct.toFixed(1) + ' %"><span style="width:' + Math.min(100, pct).toFixed(1) + '%"></span><em>' + pct.toFixed(1) + ' %</em></div></td>'
+        + '<td style="text-align:right">' + (p[4] < 0 ? '<span class="muted">…</span>' : p[4].toFixed(1) + ' %') + '</td></tr>';
+    }
+    var h = '';
+    if (grouped) {
+      // un programme = une ligne (mémoire et CPU additionnés) ; clic pour voir ses processus
+      var g = {}, order = [];
+      list.forEach(function (p) {
+        var k = p[1].toLowerCase();
+        if (!g[k]) { g[k] = { row: [0, p[1], {}, 0, -1, 0], items: [] }; order.push(k); }
+        var r = g[k].row; r[2][p[2]] = 1; r[3] += p[3]; if (p[4] >= 0) r[4] = Math.max(r[4], 0) + p[4];
+        g[k].items.push(p);
+      });
+      var groups = order.map(function (k) {
+        var r = g[k].row; r[0] = g[k].items.length; r[2] = Object.keys(r[2]).filter(Boolean).join(', '); r[4] = r[4] < 0 ? -1 : Math.round(r[4] * 10) / 10;
+        return { key: k, row: r, items: g[k].items.sort(cmp) };
+      }).sort(function (a, b) { return cmp(a.row, b.row); });
+      groups.slice(0, 300).forEach(function (x) {
+        var n = x.items.length, isOpen = !!open[x.key];
+        var first = '<td>' + (n > 1 ? '<a href="#" class="proc-tog" data-k="' + esc(x.key) + '">' + (isOpen ? '▾ ' : '▸ ') + esc(x.row[1]) + '</a> <span class="badge">×' + n + '</span>' : esc(x.row[1])) + '</td>';
+        h += line(x.row, 'proc-grp', first, n > 1 ? '' : x.items[0][0]);
+        if (isOpen && n > 1) x.items.forEach(function (p) { h += line(p, 'proc-sub', '<td style="padding-left:26px" class="muted">' + esc(p[1]) + '</td>', p[0]); });
+      });
+    } else {
+      list.slice().sort(cmp).slice(0, 400).forEach(function (p) { h += line(p, '', '<td>' + esc(p[1]) + '</td>', p[0]); });
+    }
+    tb.innerHTML = h || '<tr><td colspan="6" class="muted">Aucun processus ne correspond.</td></tr>';
+    var age = data.age == null ? '' : (data.age < 60 ? 'il y a ' + data.age + ' s' : 'il y a ' + Math.round(data.age / 60) + ' min');
+    $('proc-info').textContent = data.list.length + ' processus · ' + fmt(used) + (tot ? ' sur ' + fmt(tot) : '') + ' · relevé ' + age + (watching ? ' · en direct' : '');
+  }
+  function load() {
+    fetch('index.php?p=processes&id=' + id, { credentials: 'same-origin' }).then(function (r) { return r.json(); }).then(function (d) { data = d; render(); });
+  }
+  function post(act) {
+    var fd = new FormData(); fd.append('_csrf', csrf); fd.append('act', act);
+    return fetch('index.php?p=processes&id=' + id, { method: 'POST', body: fd, credentials: 'same-origin' });
+  }
+  function tick() {
+    if (!watching) return;
+    if (Date.now() - lastExtend > 60000) { lastExtend = Date.now(); post('watch'); } // prolonge tant que la page est ouverte
+    load();
+    poll = setTimeout(tick, 5000);
+  }
+  function start() {
+    watching = true; lastExtend = Date.now();
+    post('watch').then(function () { tick(); });
+    var b = $('proc-go'); if (b) { b.textContent = '■ Arrêter le direct'; b.classList.remove('primary'); }
+  }
+  function stop() {
+    watching = false; clearTimeout(poll); post('stop');
+    var b = $('proc-go'); if (b) { b.textContent = '▶ Afficher les processus en direct'; b.classList.add('primary'); }
+    render();
+  }
+  var go = $('proc-go');
+  if (go) go.addEventListener('click', function () { watching ? stop() : start(); });
+  $('proc-q').addEventListener('input', render);
+  $('proc-group').addEventListener('change', function () {
+    try { localStorage.setItem('ov-proc-group', this.checked ? '1' : '0'); } catch (e) {}
+    render();
+  });
+  $('proc-t').addEventListener('click', function (e) {
+    var t = e.target.closest('.proc-tog'); if (!t) return;
+    e.preventDefault(); var k = t.getAttribute('data-k'); open[k] = !open[k]; render();
+  });
+  [].forEach.call(document.querySelectorAll('#proc-t th[data-k]'), function (th) {
+    th.addEventListener('click', function () {
+      var k = +th.getAttribute('data-k');
+      if (k === sortK) sortDesc = !sortDesc; else { sortK = k; sortDesc = (k === 3 || k === 4 || k === 0); }
+      render();
+    });
+  });
+  window.addEventListener('pagehide', function () { if (watching && navigator.sendBeacon) { var fd = new FormData(); fd.append('_csrf', csrf); fd.append('act', 'stop'); navigator.sendBeacon('index.php?p=processes&id=' + id, fd); } });
+  load(); // dernier relevé connu
+})();
+</script>
 <script>
 (function () {
   var C = window.ParcCharts, id = <?= $id ?>, range = '24h', custom = null, timer = null, liveUntil = 0;

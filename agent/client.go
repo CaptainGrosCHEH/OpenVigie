@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -73,6 +74,13 @@ func (c *Client) endpoint(action string) string {
 }
 
 func (c *Client) request(ctx context.Context, action string, payload any) (*http.Response, error) {
+	return c.requestFrom(ctx, action, payload, 0)
+}
+
+var errRangeDone = errors.New("fichier déjà complet")
+
+// requestFrom : comme request ; offset > 0 demande la suite d'un fichier (en-tête Range, réponse 206)
+func (c *Client) requestFrom(ctx context.Context, action string, payload any, offset int64) (*http.Response, error) {
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return nil, err
@@ -90,11 +98,18 @@ func (c *Client) request(ctx context.Context, action string, payload any) (*http
 	req.Header.Set("X-Agent-Id", c.cfg.AgentID)
 	req.Header.Set("X-Timestamp", ts)
 	req.Header.Set("X-Signature", hex.EncodeToString(mac.Sum(nil)))
+	if offset > 0 {
+		req.Header.Set("Range", "bytes="+strconv.FormatInt(offset, 10)+"-")
+	}
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return nil, err
 	}
-	if resp.StatusCode != http.StatusOK {
+	if offset > 0 && resp.StatusCode == http.StatusRequestedRangeNotSatisfiable {
+		resp.Body.Close()
+		return nil, errRangeDone // déjà tout reçu
+	}
+	if resp.StatusCode != http.StatusOK && !(offset > 0 && resp.StatusCode == http.StatusPartialContent) {
 		defer resp.Body.Close()
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		var e struct {
@@ -128,21 +143,45 @@ func (c *Client) post(action string, payload any) ([]byte, error) {
 func (c *Client) download(action string, payload any, dst, wantSHA string, wantSize int64) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Hour)
 	defer cancel()
-	resp, err := c.request(ctx, action, payload)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		return err
 	}
 	tmp := dst + ".part"
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o700)
+	_ = os.Remove(tmp)
+	// connexion coupée en route (pare-feu, réseau Wi-Fi, serveur occupé) : reprise là où le transfert
+	// s'est arrêté, jusqu'à 6 essais espacés, au lieu d'un échec immédiat
+	var lastErr error
+	for attempt := 0; attempt < 6; attempt++ {
+		if attempt > 0 {
+			wait := []time.Duration{0, 5, 15, 30, 60, 120}[attempt] * time.Second
+			log.Printf("téléchargement interrompu (%v) — reprise dans %v", lastErr, wait)
+			select {
+			case <-time.After(wait):
+			case <-ctx.Done():
+				return lastErr
+			}
+		}
+		done, err := c.downloadPart(ctx, action, payload, tmp)
+		if err == nil && done {
+			lastErr = nil
+			break
+		}
+		lastErr = err
+		if errors.Is(err, errUnauthorized) || ctx.Err() != nil {
+			break
+		}
+	}
+	if lastErr != nil {
+		_ = os.Remove(tmp)
+		return lastErr
+	}
+	// vérification sur le fichier complet (reconstitué éventuellement en plusieurs fois)
+	f, err := os.Open(tmp)
 	if err != nil {
 		return err
 	}
 	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(f, h), resp.Body)
+	n, err := io.Copy(h, f)
 	f.Close()
 	if err != nil {
 		os.Remove(tmp)
@@ -161,12 +200,45 @@ func (c *Client) download(action string, payload any, dst, wantSHA string, wantS
 	return os.Rename(tmp, dst)
 }
 
+// downloadPart : télécharge (ou complète) tmp ; done = fichier reçu jusqu'au bout
+func (c *Client) downloadPart(ctx context.Context, action string, payload any, tmp string) (bool, error) {
+	var offset int64
+	if st, err := os.Stat(tmp); err == nil {
+		offset = st.Size()
+	}
+	resp, err := c.requestFrom(ctx, action, payload, offset)
+	if errors.Is(err, errRangeDone) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer resp.Body.Close()
+	flags := os.O_CREATE | os.O_WRONLY | os.O_APPEND
+	if resp.StatusCode != http.StatusPartialContent { // serveur sans reprise : on repart de zéro
+		flags = os.O_CREATE | os.O_WRONLY | os.O_TRUNC
+	}
+	f, err := os.OpenFile(tmp, flags, 0o700)
+	if err != nil {
+		return false, err
+	}
+	_, err = io.Copy(f, resp.Body)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 func enroll(cfg *Config) error {
 	c := newClient(cfg)
 	name, ver := osInfo()
 	payload := map[string]any{
 		"token":         cfg.Token,
-		"machine_id":    machineID(),
+		"machine_id":    agentMachineID(),
+		"legacy_id":     machineID(), // ancien identifiant (fiches existantes)
 		"hostname":      hostname(),
 		"platform":      platformName(),
 		"os_name":       name + " " + ver,
@@ -199,6 +271,7 @@ func enroll(cfg *Config) error {
 		return fmt.Errorf("enrôlement refusé : %s", r.Error)
 	}
 	cfg.AgentID, cfg.Secret = r.AgentID, r.Secret
+	cfg.HardwareID = hardwareID()
 	if cfg.SigningKey == "" && r.Signing != nil && r.Signing.Pub != "" {
 		cfg.SigningKey = r.Signing.Pub // première clé retenue à l'enrôlement
 	}

@@ -328,13 +328,14 @@ func (a *Agent) applyUpdates(trigger string, budget time.Duration) {
 
 // runUpdate lance la commande de mise à jour (ou l'installeur, pour un fichier envoyé au serveur)
 func (a *Agent) runUpdate(p *Package, cancel <-chan struct{}) cmdResult {
-	if strings.TrimSpace(p.UpdateCmd) == "" {
-		return a.execPackage(p, "install", cancel)
-	}
 	q := *p
-	q.InstallCmd = p.UpdateCmd
-	q.HasFile = false
+	// le logiciel est déjà présent avant la mise à jour : la détection ne doit pas faire arrêter
+	// l'installeur en cours de route (il était fermé au bout de 30 s, la mise à jour restait inachevée)
 	q.DetectType = "none"
+	if strings.TrimSpace(p.UpdateCmd) != "" {
+		q.InstallCmd = p.UpdateCmd
+		q.HasFile = false
+	}
 	return a.execPackage(&q, "install", cancel)
 }
 

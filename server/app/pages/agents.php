@@ -94,6 +94,10 @@ $since = time() - online_seconds();
 if ($f['state'] === 'online') { $where[] = 'a.last_seen >= ?'; $args[] = $since; }
 if ($f['state'] === 'offline') { $where[] = '(a.last_seen IS NULL OR a.last_seen < ?)'; $args[] = $since; }
 if ($f['state'] === 'alert') $where[] = 'a.id IN (SELECT agent_id FROM alerts WHERE resolved_at IS NULL)';
+// points d'attention du tableau de bord
+if ($f['state'] === 'noinv') $where[] = 'a.inventory_at IS NULL';
+if ($f['state'] === 'nord') $where[] = "(a.rustdesk_id IS NULL OR a.rustdesk_id = '')";
+if ($f['state'] === 'outdated' && ($lv = agent_latest_version()) !== '') { $where[] = '(a.agent_version IS NULL OR a.agent_version <> ?)'; $args[] = $lv; }
 
 // tri et pagination côté serveur (parcs de plusieurs milliers de postes)
 $sorts = ['hostname' => 'a.hostname', 'os' => 'a.os_name', 'ip' => 'a.ip', 'user' => 'a.logged_user', 'cpu' => 'a.cpu_pct',
@@ -140,6 +144,9 @@ page_title('Postes <span class="badge">' . $total . '</span>',
     <option value="online" <?= $f['state'] === 'online' ? 'selected' : '' ?>>En ligne</option>
     <option value="offline" <?= $f['state'] === 'offline' ? 'selected' : '' ?>>Hors ligne</option>
     <option value="alert" <?= $f['state'] === 'alert' ? 'selected' : '' ?>>Avec alertes</option>
+    <option value="outdated" <?= $f['state'] === 'outdated' ? 'selected' : '' ?>>Agent pas à jour</option>
+    <option value="noinv" <?= $f['state'] === 'noinv' ? 'selected' : '' ?>>Sans inventaire</option>
+    <option value="nord" <?= $f['state'] === 'nord' ? 'selected' : '' ?>>Sans prise en main RustDesk</option>
   </select>
   <button>Filtrer</button>
   <?php if (array_filter($f)): ?><a href="<?= url('agents') ?>">Réinitialiser</a><?php endif; ?>

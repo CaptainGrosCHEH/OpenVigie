@@ -271,6 +271,10 @@ func silentUninstall(s winSoftware) string {
 			u += " /VERYSILENT /SUPPRESSMSGBOXES /NORESTART"
 		case strings.Contains(lu, "update.exe") && strings.Contains(lu, "--uninstall"): // Squirrel (Teams classique, Slack…)
 			u += " -s"
+		case strings.Contains(lu, "--uninstall"): // installeurs Chromium (Copilot, Edge, Chrome, WebView2…)
+			if !strings.Contains(lu, "--force-uninstall") {
+				u += " --force-uninstall" // sans cette option : demande de confirmation invisible, échec
+			}
 		default: // NSIS et la plupart des autres
 			u += " /S"
 		}

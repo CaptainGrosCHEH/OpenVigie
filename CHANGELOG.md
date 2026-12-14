@@ -1,5 +1,48 @@
 # Historique des versions
 
+## 0.7.9
+- Désinstallation des logiciels à installeur **Chromium** (Microsoft Copilot, Edge, Chrome, WebView2…) :
+  ajout de `--force-uninstall` (sans cette option, l'installeur attend une confirmation invisible et renvoie
+  le code 20) ; l'option `/S`, inconnue de ces installeurs, n'est plus ajoutée.
+
+## 0.7.8
+- **Mises à jour de logiciels interrompues** (« le programme d'installation restait ouvert et a été fermé »,
+  puis « la mise à jour est toujours signalée comme disponible ») : l'agent arrêtait l'installeur au bout de 30 s
+  parce que le logiciel, déjà installé, était « détecté ». Une mise à jour va désormais jusqu'au bout.
+- Installeurs Windows Installer (MSI) : jamais arrêtés avant la fin.
+- Code **1618** (une autre installation en cours, souvent Windows Update) : l'agent patiente et réessaie
+  (jusqu'à 6 fois, toutes les 2 min) au lieu d'échouer.
+- Code **3010** (redémarrage nécessaire) : compté comme un succès même si le logiciel n'apparaît qu'après le
+  redémarrage ; vérifié au passage suivant.
+
+## 0.7.7
+- **Téléchargement des paquets avec reprise** : une connexion coupée en cours de route (pare-feu, Wi-Fi, VPN,
+  serveur chargé) ne fait plus échouer l'installation ; l'agent reprend le fichier là où il s'est arrêté
+  (jusqu'à 6 essais espacés), puis vérifie l'empreinte du fichier complet.
+- Serveur : reprise (Range) aussi sans nginx ; nginx n'interrompt plus un envoi vers un poste lent après 60 s.
+
+## 0.7.6
+- Tableau de bord : les « points d'attention » (agents pas à jour, postes sans inventaire, sans RustDesk)
+  ouvrent la liste des postes **filtrée** sur les postes concernés. Ces filtres sont aussi proposés dans la liste.
+
+## 0.7.5
+- Processus : **regroupés par programme par défaut** (mémoire et CPU additionnés, nombre de processus) ;
+  un clic sur un programme affiche ses processus. Le choix « regrouper » est mémorisé dans le navigateur.
+
+## 0.7.4
+- **Liste des processus** dans la Supervision d'un poste : programme, PID, utilisateur, mémoire vive (et part de
+  la RAM), %CPU ; tri, filtre, regroupement par programme. Relevée **uniquement pendant la consultation**
+  (toutes les 5 s, par l'API du système, sans PowerShell ni WMI), arrêtée automatiquement ensuite.
+
+## 0.7.3
+- **Postes issus d'une même image disque sans sysprep** : ils partageaient le même MachineGuid (Windows) ou
+  /etc/machine-id (Linux), se disputaient une seule fiche et se réenrôlaient à tour de rôle (alertes
+  « Poste réenrôlé »). L'agent s'identifie désormais par l'**UUID matériel de la carte mère** (SMBIOS) ;
+  le serveur ne rattache plus un poste à une fiche existante sur l'ancien identifiant que si le nom correspond.
+  Les fiches mélangées se séparent d'elles-mêmes dès la mise à jour du serveur.
+- **Image disque contenant déjà l'agent** : un poste qui démarre avec la configuration d'une autre machine
+  le détecte et s'enrôle sous sa propre identité.
+
 ## 0.7.2
 - Windows : désinstallation des logiciels installés **dans le profil d'un utilisateur** (OneDrive, Teams classique,
   Zoom, Spotify…) exécutée dans la session de cet utilisateur (tâche planifiée ponctuelle) au lieu du compte SYSTEM,

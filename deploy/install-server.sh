@@ -441,7 +441,8 @@ if [[ $WEB == nginx ]]; then
     }
     location ~ /\\. { deny all; }
     # téléchargements des paquets servis directement par nginx (X-Accel-Redirect), sans occuper PHP
-    location /_openvigie_files/ { internal; alias $INSTALL_DIR/data/; }"
+    # gros paquets vers des postes lents (Wi-Fi, VPN) : pas de coupure au bout de 60 s sans progression
+    location /_openvigie_files/ { internal; alias $INSTALL_DIR/data/; send_timeout 600s; }"
   COMMON="    server_name $DOMAIN;
     root $INSTALL_DIR/public;
     index index.php;

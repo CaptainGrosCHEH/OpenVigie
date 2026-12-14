@@ -149,6 +149,7 @@ func cmdInstall(server, token, ca, fingerprint string, force bool) error {
 		}
 		cfg.SigningKey = installSigningKey
 	}
+	checkCloned(cfg) // configuration venue d'une image disque : nouvel enrôlement
 	sameServer := cfg.Server == server
 	cfg.Server = server
 	cfg.Token = token

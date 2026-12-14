@@ -626,3 +626,6 @@ func desktopPackages() map[string]bool {
 }
 
 func hasCmd(name string) bool { _, err := exec.LookPath(name); return err == nil }
+
+// platformHardwareUUID : UUID SMBIOS (lisible par root)
+func platformHardwareUUID() string { return readTrim("/sys/class/dmi/id/product_uuid") }
