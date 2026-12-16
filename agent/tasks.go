@@ -461,7 +461,7 @@ func (a *Agent) runPolicy() {
 		if t, ok := a.state.FailedAt[key]; ok && nowUnix()-t < retryAfter {
 			continue
 		}
-		if shuttingDown() {
+		if shuttingDown() || agentUpdating.Load() {
 			continue
 		}
 		done := beginBusy(p.Name, p.Action, p.ID, nil)
@@ -550,6 +550,15 @@ func (a *Agent) uninstallByName(name string, cancel <-chan struct{}) cmdResult {
 		return !softwarePresent(name)
 	}})
 	r.Output = strings.TrimSpace(userOut+"\n") + "\nCommande : " + cmdline + "\n" + r.Output
+	// code de retour non nul mais logiciel bien parti : c'est un succès. Ex. installeurs Chromium
+	// (Copilot, Edge, Chrome) : 19 = « désinstallation réussie » ; d'autres renvoient 1, 2…
+	if r.Code > 0 && !exitOK(r.Code) {
+		invalidateSoftwareCache()
+		if !softwarePresent(name) {
+			r.Output += fmt.Sprintf("\n[code %d du désinstalleur, mais le logiciel n'est plus présent : désinstallation réussie]", r.Code)
+			r.Code, r.Err = 0, nil
+		}
+	}
 	if r.Err == nil && exitOK(r.Code) {
 		invalidateSoftwareCache()
 		if softwarePresent(name) {

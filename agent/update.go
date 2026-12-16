@@ -8,11 +8,15 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"time"
 )
 
 // exitUpdated : code de sortie signalant au superviseur / init qu'il faut relancer
 const exitUpdated = 3
+
+// agentUpdating : mise à jour de l'agent en cours (aucune installation ne doit démarrer)
+var agentUpdating atomic.Bool
 
 func (a *Agent) selfUpdate(u UpdateInfo) {
 	self, err := os.Executable()
@@ -23,6 +27,13 @@ func (a *Agent) selfUpdate(u UpdateInfo) {
 	if !sameFile(self, installedBinaryPath()) {
 		return // exécution hors emplacement d'installation (test) : pas de mise à jour
 	}
+	// installation de logiciel en cours : la mise à jour de l'agent attend (le redémarrage l'interromprait)
+	if n := busyCount(); n > 0 {
+		logOnce("upd-busy", fmt.Sprintf("mise à jour %s → %s reportée : %d installation(s) en cours", Version, u.Version, n))
+		return
+	}
+	agentUpdating.Store(true) // plus de nouvelle installation : l'agent va redémarrer
+	defer agentUpdating.Store(false)
 	log.Printf("mise à jour %s → %s", Version, u.Version)
 	tmp := self + ".new"
 	if err := a.client.download("agent_download", map[string]any{}, tmp, u.SHA256, u.Size); err != nil {

@@ -119,18 +119,25 @@ func checkAvailable(p *Package) (bool, bool, string) {
 	if p.DetectType == "software" && p.DetectValue != "" {
 		name = p.DetectValue
 	}
+	// plusieurs entrées peuvent correspondre (LibreOffice + son pack d'aide, ancienne version restée
+	// à côté…) : c'est la plus récente qui compte, pas la première trouvée
 	ln := strings.ToLower(name)
-	found := false
+	best, bestName := "", ""
 	for _, s := range installedSoftwareCached() {
 		if !strings.Contains(strings.ToLower(s.Name), ln) || s.Version == "" {
 			continue
 		}
-		found = true
-		if compareVersions(s.Version, p.Version) < 0 {
-			return true, true, s.Name + " " + s.Version + " → " + p.Version
+		if best == "" || compareVersions(s.Version, best) > 0 {
+			best, bestName = s.Version, s.Name
 		}
 	}
-	return found, false, ""
+	if best == "" {
+		return false, false, ""
+	}
+	if compareVersions(best, p.Version) < 0 {
+		return true, true, bestName + " " + best + " → " + p.Version
+	}
+	return true, false, ""
 }
 
 var verPart = regexp.MustCompile(`\d+`)
@@ -297,11 +304,11 @@ func (a *Agent) applyUpdates(trigger string, budget time.Duration) {
 		r := a.runUpdate(&p, nil)
 		done()
 		invalidateSoftwareCache()
-		_, still, _ := checkAvailable(&p)
+		_, still, detail := checkAvailable(&p)
 		res := "success"
 		if still {
 			res = "failed"
-			r.Output += "\n[la commande est terminée mais la mise à jour est toujours signalée comme disponible]"
+			r.Output += "\n[la commande est terminée mais la mise à jour est toujours signalée comme disponible : " + detail + "]"
 		}
 		log.Printf("mise à jour %s → %s (code %d)", p.Name, res, r.Code)
 		updatePending(func(f *pendingFile) {
@@ -347,8 +354,8 @@ func (a *Agent) runUpdateTask(p *Package, cancel <-chan struct{}) (string, cmdRe
 	}
 	r := a.runUpdate(p, cancel)
 	invalidateSoftwareCache()
-	if known, still, _ := checkAvailable(p); known && still {
-		r.Output += "\n[la mise à jour est toujours signalée comme disponible]"
+	if known, still, detail := checkAvailable(p); known && still {
+		r.Output += "\n[la mise à jour est toujours signalée comme disponible : " + detail + "]"
 		return "failed", r
 	} else if !known && !exitOK(r.Code) {
 		return "failed", r

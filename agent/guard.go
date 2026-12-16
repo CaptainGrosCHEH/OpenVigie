@@ -91,6 +91,13 @@ func beginBusy(name, action string, pkgID int64, t *Task) func() {
 	}
 }
 
+// busyCount : installations en cours dans ce processus
+func busyCount() int {
+	busy.Lock()
+	defer busy.Unlock()
+	return len(busy.items)
+}
+
 func busyReasonLocked() string {
 	var names []string
 	for _, e := range busy.items {

@@ -1,5 +1,24 @@
 # Historique des versions
 
+## 0.7.12
+- **Mise à jour d'un logiciel en « Échec » alors qu'elle avait réussi** (ex. LibreOffice, « la mise à jour est
+  toujours signalée comme disponible ») : quand plusieurs logiciels du poste correspondent au paquet (pack d'aide,
+  ancienne version restée installée à côté…), l'agent retient désormais la version la plus récente au lieu de la
+  première trouvée. Le message d'échec indique la version vue sur le poste.
+
+## 0.7.11
+- **Désinstallation de Copilot, Edge, Chrome affichée « Échec » (code 19)** alors qu'elle avait réussi : pour ces
+  désinstalleurs, 19 signifie « désinstallation réussie ». Plus généralement, une désinstallation dont le code
+  de retour est non nul est désormais comptée comme réussie si le logiciel a bien disparu du poste.
+
+## 0.7.10
+- **Installations interrompues « par un arrêt brutal de l'agent » (code -5)** : la mise à jour automatique de
+  l'agent le redémarrait en pleine installation (RustDesk, LibreOffice…), typiquement au démarrage des postes.
+  L'agent attend désormais la fin des installations en cours avant de se mettre à jour, et ne lance plus
+  d'installation pendant sa propre mise à jour.
+- **Heures décalées d'une heure dans la console** sur un serveur réglé en UTC : la console utilise
+  Europe/Paris (corrigé automatiquement à la mise à jour du serveur).
+
 ## 0.7.9
 - Désinstallation des logiciels à installeur **Chromium** (Microsoft Copilot, Edge, Chrome, WebView2…) :
   ajout de `--force-uninstall` (sans cette option, l'installeur attend une confirmation invisible et renvoie

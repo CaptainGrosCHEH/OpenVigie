@@ -129,6 +129,11 @@ if [[ -f "$INSTALL_DIR/config.php" ]] && grep -q "parcadmin\|ParcAdmin" "$INSTAL
   done
   ok "config.php adapté (copie : config.php.bak.parcadmin)"
 fi
+# fuseau UTC choisi automatiquement par une ancienne version (serveur réglé en UTC) : heures décalées dans la console
+if [[ -f "$INSTALL_DIR/config.php" ]] && grep -qE "'timezone'[[:space:]]*=>[[:space:]]*'(Etc/)?UTC'" "$INSTALL_DIR/config.php"; then
+  sed -i -E "s#('timezone'[[:space:]]*=>[[:space:]]*)'(Etc/)?UTC'#\\1'Europe/Paris'#" "$INSTALL_DIR/config.php"
+  ok "fuseau horaire de la console : Europe/Paris (au lieu d'UTC)"
+fi
 rm -f /etc/cron.d/parcadmin /etc/nginx/sites-enabled/parcadmin /etc/nginx/sites-available/parcadmin /etc/nginx/conf.d/parcadmin.conf \
       /etc/httpd/conf.d/parcadmin.conf /etc/php/*/*/conf.d/99-parcadmin.ini /etc/php.d/99-parcadmin.ini \
       /etc/php/*/fpm/pool.d/zz-parcadmin.conf /etc/php-fpm.d/zz-parcadmin.conf
@@ -292,6 +297,9 @@ echo "$DOMAIN" >"$INSTALL_DIR/.domain"
 echo "$WEB" >"$INSTALL_DIR/.web"
 echo "$SSL" >"$INSTALL_DIR/.ssl"
 
+# fuseau de la console : celui du serveur, sauf UTC (valeur par défaut des VM et conteneurs) → Europe/Paris
+TZ_APP=$(timedatectl show -p Timezone --value 2>/dev/null || true)
+case "$TZ_APP" in ""|UTC|Etc/UTC|Etc/Universal|GMT|Etc/GMT) TZ_APP=Europe/Paris ;; esac
 # ---------------------------------------------------------------- base de données
 if [[ $UPGRADE -eq 1 && $DB == mysql && ${DB_LOCAL:-0} -eq 1 ]]; then
   run systemctl enable --now mariadb || warn "service mariadb introuvable ou arrêté"
@@ -353,7 +361,7 @@ SQL
 return [
 $DB_BLOCK
     'app_name'     => 'OpenVigie',
-    'timezone'     => '$(timedatectl show -p Timezone --value 2>/dev/null || echo Europe/Paris)',
+    'timezone'     => '$TZ_APP',
     'data_dir'     => __DIR__ . '/data',
     'packages_dir' => __DIR__ . '/data/packages',
     'agent_dir'    => __DIR__ . '/data/agent',
